@@ -27,7 +27,7 @@ export async function stripImageBuffer(data: Buffer, maxBytes: number = MAX_IMAG
   }
 }
 
-type UploadFile = { data?: Buffer; size?: number; mimetype?: string }
+type UploadFile = { data?: Buffer; size?: number; mimetype?: string; name?: string; filename?: string }
 
 export async function stripImageMetadata(req: { file?: UploadFile }, maxBytes: number = MAX_IMAGE_BYTES): Promise<void> {
   const file = req.file
@@ -35,4 +35,49 @@ export async function stripImageMetadata(req: { file?: UploadFile }, maxBytes: n
   const cleaned = await stripImageBuffer(file.data, maxBytes)
   file.data = cleaned
   file.size = cleaned.length
+}
+
+/*
+ * Member card headshot normalization.
+ *
+ * Same EXIF and GPS guarantee as stripImageBuffer, plus two things a card photo
+ * specifically needs: a bounded pixel size (a 12 MP phone photo is pointless on a
+ * 96px card avatar and is just more personal information sitting in the bucket),
+ * and a single output format so the stored object never depends on what the phone
+ * chose to send. sharp decodes and re-encodes, so the stored bytes are produced
+ * here rather than passed through from the upload.
+ */
+export const MEMBER_PHOTO_MAX_EDGE = 800
+export const MEMBER_PHOTO_MIME = 'image/jpeg'
+export const MEMBER_PHOTO_EXT = 'jpg'
+
+export async function normalizeMemberPhotoBuffer(
+  data: Buffer,
+  maxBytes: number = MAX_IMAGE_BYTES,
+): Promise<Buffer> {
+  if (data.length > maxBytes) {
+    throw new APIError('That image is too large. The limit is 8 MB.', 400)
+  }
+  try {
+    return await sharp(data)
+      .rotate() // bake EXIF orientation into the pixels before the metadata is dropped
+      .resize(MEMBER_PHOTO_MAX_EDGE, MEMBER_PHOTO_MAX_EDGE, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: 82, mozjpeg: true })
+      .toBuffer()
+  } catch {
+    throw new APIError('That file could not be read as an image. Please upload a JPG, PNG, or WebP.', 400)
+  }
+}
+
+/** In-place variant for the collection beforeOperation hook. */
+export async function normalizeMemberPhoto(
+  req: { file?: UploadFile },
+  maxBytes: number = MAX_IMAGE_BYTES,
+): Promise<void> {
+  const file = req.file
+  if (!file || !file.data) return // no new file on this write (metadata-only update)
+  const cleaned = await normalizeMemberPhotoBuffer(file.data, maxBytes)
+  file.data = cleaned
+  file.size = cleaned.length
+  file.mimetype = MEMBER_PHOTO_MIME
 }

@@ -35,6 +35,7 @@ import { IncidentFiles } from './collections/IncidentFiles'
 import { IncidentLog } from './collections/IncidentLog'
 import { Officials } from './collections/Officials'
 import { Media } from './collections/Media'
+import { MemberPhotos } from './collections/MemberPhotos'
 import { Pages } from './collections/Pages'
 import { Pathways } from './collections/Pathways'
 import { PlayerStats } from './collections/PlayerStats'
@@ -220,6 +221,7 @@ export default buildConfig({
     // Member Cards: passes, verification tokens, scan audit, scanner devices,
     // wallet plumbing, claim links, telemetry, and credential-import config.
     Passes,
+    MemberPhotos,
     VerificationTokens,
     Scans,
     ScannerDevices,
@@ -304,14 +306,17 @@ export default buildConfig({
       bucket: publicBucket,
       config: s3ClientConfig,
     }),
-    // PRIVATE bucket: certificate files, scoresheet photos, and incident photos
-    // keep Payload access control (gated downloads via Payload's access-checked
-    // endpoint; never public). EXIF/GPS is stripped from the photos on upload.
+    // PRIVATE bucket: certificate files, scoresheet photos, incident photos, and
+    // member card photos keep Payload access control (gated downloads via Payload's
+    // access-checked endpoint; never public). EXIF/GPS is stripped from the photos on
+    // upload. A cross-origin viewer gets a short lived presigned GET instead, minted
+    // per request by src/lib/memberCards/photo.ts; the bucket stays private.
     s3Storage({
       collections: {
         [CertificateFiles.slug]: true,
         [ScoresheetFiles.slug]: true,
         [IncidentFiles.slug]: true,
+        [MemberPhotos.slug]: true,
       },
       bucket: privateBucket,
       config: s3ClientConfig,

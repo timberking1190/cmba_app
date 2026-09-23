@@ -122,6 +122,7 @@ export interface Config {
     'quiz-attempts': QuizAttempt;
     'arcade-scores': ArcadeScore;
     passes: Pass;
+    'member-photos': MemberPhoto;
     'verification-tokens': VerificationToken;
     scans: Scan;
     'scanner-devices': ScannerDevice;
@@ -195,6 +196,7 @@ export interface Config {
     'quiz-attempts': QuizAttemptsSelect<false> | QuizAttemptsSelect<true>;
     'arcade-scores': ArcadeScoresSelect<false> | ArcadeScoresSelect<true>;
     passes: PassesSelect<false> | PassesSelect<true>;
+    'member-photos': MemberPhotosSelect<false> | MemberPhotosSelect<true>;
     'verification-tokens': VerificationTokensSelect<false> | VerificationTokensSelect<true>;
     scans: ScansSelect<false> | ScansSelect<true>;
     'scanner-devices': ScannerDevicesSelect<false> | ScannerDevicesSelect<true>;
@@ -276,6 +278,10 @@ export interface User {
    */
   isMinor?: boolean | null;
   profilePhoto?: (number | null) | Media;
+  /**
+   * Private card headshot. Uploaded by the member; never publicly addressable.
+   */
+  memberPhoto?: (number | null) | MemberPhoto;
   bio?: string | null;
   /**
    * Display-safe member id on the card. System-assigned at issuance.
@@ -463,6 +469,30 @@ export interface Media {
       filename?: string | null;
     };
   };
+}
+/**
+ * Private member card photos. Downloads are access-controlled; never public.
+ *
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "member-photos".
+ */
+export interface MemberPhoto {
+  id: number;
+  /**
+   * The member this card photo belongs to. Set at upload and locked.
+   */
+  owner: number | User;
+  updatedAt: string;
+  createdAt: string;
+  url?: string | null;
+  thumbnailURL?: string | null;
+  filename?: string | null;
+  mimeType?: string | null;
+  filesize?: number | null;
+  width?: number | null;
+  height?: number | null;
+  focalX?: number | null;
+  focalY?: number | null;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
@@ -2749,6 +2779,10 @@ export interface PayloadLockedDocument {
         value: number | Pass;
       } | null)
     | ({
+        relationTo: 'member-photos';
+        value: number | MemberPhoto;
+      } | null)
+    | ({
         relationTo: 'verification-tokens';
         value: number | VerificationToken;
       } | null)
@@ -2846,6 +2880,7 @@ export interface UsersSelect<T extends boolean = true> {
   dateOfBirth?: T;
   isMinor?: T;
   profilePhoto?: T;
+  memberPhoto?: T;
   bio?: T;
   memberNumber?: T;
   externalId?: T;
@@ -4074,6 +4109,24 @@ export interface PassesSelect<T extends boolean = true> {
   revokeReason?: T;
   updatedAt?: T;
   createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "member-photos_select".
+ */
+export interface MemberPhotosSelect<T extends boolean = true> {
+  owner?: T;
+  updatedAt?: T;
+  createdAt?: T;
+  url?: T;
+  thumbnailURL?: T;
+  filename?: T;
+  mimeType?: T;
+  filesize?: T;
+  width?: T;
+  height?: T;
+  focalX?: T;
+  focalY?: T;
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema

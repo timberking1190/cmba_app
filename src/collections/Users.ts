@@ -92,6 +92,24 @@ export const Users: CollectionConfig = {
       },
     },
     { name: 'profilePhoto', type: 'upload', relationTo: 'media' },
+    {
+      /*
+       * Member Cards: the headshot printed on the card and shown to a scanner at
+       * the gym. Deliberately NOT `profilePhoto`, which lives in the public `media`
+       * bucket: a coach photograph is personal information under PIPEDA and must not
+       * be publicly addressable. This points at the PRIVATE member-photos collection
+       * (owner and super admin only, EXIF and GPS stripped, served through short
+       * lived signed URLs). Uploaded through POST /api/v1/me/photo, which also gates
+       * on the consents.photoOptIn flag.
+       */
+      name: 'memberPhoto',
+      type: 'upload',
+      relationTo: 'member-photos',
+      label: 'Member card photo',
+      admin: {
+        description: 'Private card headshot. Uploaded by the member; never publicly addressable.',
+      },
+    },
     { name: 'bio', type: 'textarea' },
     {
       // Member Cards D18: display-safe id printed on the card and spoken at gyms

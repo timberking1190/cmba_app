@@ -130,20 +130,44 @@ export const sendGuardianConfirmation: CollectionAfterChangeHook = async ({ doc,
   return doc
 }
 
+/*
+ * The granular opt-ins inside the consents group. A change to any one of these is a
+ * consent decision in its own right and needs its own audit row: turning photoOptIn
+ * on is what permits a member card headshot to be stored and shown at a gym, and
+ * turning it off is a withdrawal the league has to be able to evidence. Before this
+ * list existed the hook only fired on acceptedAt or a policy version change, so an
+ * opt-in toggle changed the user row and left no trace in ConsentRecords.
+ */
+const GRANULAR_CONSENT_KEYS = [
+  'marketingOptIn',
+  'photoOptIn',
+  'recognitionSurfacing',
+  'progressSharing',
+  'appearOnLeaderboard',
+] as const
+
 /**
  * Append a ConsentRecords entry whenever consent is accepted/changed, keeping a
- * permanent history (initial on create; reconsent when the version changes).
+ * permanent history (initial on create; reconsent when a version or any granular
+ * opt-in changes). acceptedAt is NOT rewritten by an opt-in toggle: the record
+ * carries the full opt-in snapshot alongside the acceptance that was already on
+ * file, so a photo consent never looks like a fresh acceptance of the terms.
  */
 export const logConsentRecord: CollectionAfterChangeHook = async ({ doc, previousDoc, req, operation }) => {
   const consents = doc?.consents
   if (!consents?.acceptedAt) return doc
+
+  const optInChanged = GRANULAR_CONSENT_KEYS.some(
+    (key) => Boolean(previousDoc?.consents?.[key]) !== Boolean(consents[key]),
+  )
 
   const changed =
     operation === 'create' ||
     previousDoc?.consents?.acceptedAt !== consents.acceptedAt ||
     previousDoc?.consents?.termsVersion !== consents.termsVersion ||
     previousDoc?.consents?.privacyVersion !== consents.privacyVersion ||
-    previousDoc?.consents?.guardianConsentVersion !== consents.guardianConsentVersion
+    previousDoc?.consents?.guardianConsentVersion !== consents.guardianConsentVersion ||
+    optInChanged
 
   if (!changed) return doc
 

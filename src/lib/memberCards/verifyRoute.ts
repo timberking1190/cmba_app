@@ -1,5 +1,6 @@
 import type { Payload } from 'payload'
 
+import { signedPhotoUrlForRelation } from './photo'
 import type { CertStatus } from './requirements'
 import type { ScanResult } from './scanResults'
 import type { ScannedPass, Verdict } from './verify'
@@ -47,6 +48,7 @@ interface UserDoc {
   fullName?: string | null
   preferredName?: string | null
   profilePhoto?: unknown
+  memberPhoto?: unknown
   isMinor?: boolean | null
   guardian?: { name?: string | null } | null
 }
@@ -94,7 +96,15 @@ export async function loadScannedPassBySerial(payload: Payload, serial: string):
       held,
       memberNumber: member.memberNumber ?? null,
       displayName: member.preferredName || member.fullName || null,
-      photoUrl: photoUrlOf(member.profilePhoto),
+      /*
+       * The PRIVATE card headshot first, as a short lived signed URL, falling back
+       * to the older public profile photo for members who have not uploaded one yet.
+       * The scanner has to see a face to match it against the person at the door,
+       * and the same picture has to be the one on the member's own card, so both
+       * read the same field rather than keeping two ideas of "the photo".
+       */
+      photoUrl:
+        (await signedPhotoUrlForRelation(payload, member.memberPhoto)) ?? photoUrlOf(member.profilePhoto),
       guardianName: member.isMinor ? member.guardian?.name ?? null : null,
     },
   }

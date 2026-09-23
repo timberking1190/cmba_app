@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 
+import { corsDecision } from '@/lib/security/cors'
 import {
   buildCsp,
   staticSecurityHeaders,
@@ -25,6 +26,13 @@ import {
  *     that a matcher change, or moving a Server Function to another route, can
  *     silently drop Proxy coverage. The page-level check is what actually
  *     protects anything; this gate only saves a round trip.
+ *
+ *  3. CORS for the standalone coach Digital ID front end, on an EXACT allowlist of
+ *     /api/v1 paths and an env allowlist of origins (src/lib/security/cors.ts).
+ *     Preflight is answered here because the route handlers export no OPTIONS.
+ *     A path outside that allowlist, or an origin outside CARD_APP_ORIGINS, gets no
+ *     Access-Control-Allow-* header at all, so admin, manage, and import routes stay
+ *     same origin only. Never credentialed: the standalone uses bearer tokens.
  *
  * Runtime: Proxy defaults to the NODE runtime in Next 16, where Middleware
  * defaulted to Edge. crypto.getRandomValues and btoa both exist there, so the
@@ -52,6 +60,21 @@ export function proxy(req: NextRequest) {
   const csp = buildCsp(nonce, isDev, isLoopback)
   const pathname = req.nextUrl.pathname
 
+  /*
+   * CORS. Runs before everything else so a preflight is answered without touching
+   * the session gate or building a CSP for a body-less 204. An ineligible path
+   * falls straight through and can never pick up a CORS header below.
+   */
+  const cors = corsDecision({ pathname, origin: req.headers.get('origin'), method: req.method })
+  if (cors.eligible && cors.preflight) {
+    const preflight = new NextResponse(null, { status: 204 })
+    // Vary: Origin even when the origin is rejected, so a cache never replays one
+    // origin's allow header to another.
+    preflight.headers.set('Vary', 'Origin')
+    for (const [k, v] of Object.entries(cors.headers ?? {})) preflight.headers.set(k, v)
+    return preflight
+  }
+
   // Private-area presence gate. Redirects do not need a CSP.
   const isProtected = PROTECTED_PREFIXES.some(
     (p) => pathname === p || pathname.startsWith(`${p}/`),
@@ -77,6 +100,10 @@ export function proxy(req: NextRequest) {
     res.headers.set(k, v)
   }
   res.headers.set(reportOnly ? CSP_REPORT_ONLY_HEADER : CSP_HEADER, csp)
+  if (cors.eligible) {
+    res.headers.set('Vary', 'Origin')
+    for (const [k, v] of Object.entries(cors.headers ?? {})) res.headers.set(k, v)
+  }
   return res
 }
 

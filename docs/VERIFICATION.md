@@ -2448,3 +2448,226 @@ Set `VERCEL_AUTOMATION_BYPASS_SECRET` (repo secret) and `E2E_BASE_URL` (repo
 variable). The e2e workflow already supports both and is currently a check that
 can never fail. With them set it would run the browser suite against each PR's own
 preview, which is exactly the gap that let a broken build reach production.
+
+---
+
+# Coach card API for the standalone front end, 2026-09-23
+
+Branch `feat/coach-card-api`. Exposes the existing member card system to a separate
+Vercel project on its own domain, without duplicating any member card logic into it.
+Contracts for the v0 build are in `docs/member-cards/CARD_APP_API.md`.
+
+## Two premises in the brief that the repo contradicts
+
+Recorded because they changed what got built.
+
+**`Users.ts` already had a photo field.** The brief said there was none and no
+relationship to `Media`. There is: `profilePhoto`, an upload to the PUBLIC `media`
+collection. That makes the gap worse rather than smaller, because `media` is
+registered with `disablePayloadAccessControl` and served from the public Supabase
+bucket, so any coach photograph there is publicly addressable to anyone who learns
+the filename. The fix was still to build a private photo, as a NEW field
+`users.memberPhoto` pointing at a new private `member-photos` collection.
+`profilePhoto` was left alone; the scanner and the card prefer `memberPhoto` and
+fall back to it.
+
+**Certificate files are not served through signed URLs.** The brief said to serve
+the photo "through short lived signed URLs, the same as certificate files".
+`CertificateFiles` is served through Payload's own access-checked file endpoint,
+which authenticates from a bearer header or a cookie. Neither reaches an `<img>`
+tag on another origin, so copying that pattern would have produced a card with a
+broken photo. Signed URLs were built instead, as the brief asks for in substance:
+`src/lib/memberCards/photo.ts` presigns a five minute GET against the private
+ca-central-1 bucket using the same S3 credentials the storage plugin already uses.
+The bucket stays private and nothing durable is published.
+
+## Gate 1: build, typecheck, lint, existing tests
+
+| Check | Result |
+|---|---|
+| `npx tsc --noEmit` | clean |
+| `npm run lint` | clean, `--max-warnings=0` |
+| `npm test` | **82 files, 798 tests passed** (baseline before this work: 72 files, 660 tests) |
+| `npm run build` | **exit 0**, compiled in 24.7s; `/api/v1/me/card` and `/api/v1/me/photo` both present in the route manifest |
+| `npm run generate:types` | run; `payload-types.ts` regenerated with `MemberPhoto` and `users.memberPhoto` |
+
+### One build log line that matters for the deploy order
+
+The build logs exactly one ERROR, and the same build on the pre-change tree logs
+none. It is a page-data query that now selects `users.member_photo_id`, a column
+the generated migration creates and which does not exist in production yet.
+Confirmed read-only against `pdwautioosstdgbbblxl`: `profile_photo_id` is present,
+`member_photo_id` is not.
+
+**So this branch inverts the usual deploy order.** Previous member card work was
+additive to the schema and backward compatible, which let the schema run ahead of
+the code. This one is not: the code selects a column that must already exist.
+**Apply the migration before the code is deployed**, or every query touching
+`users` fails.
+
+## Gate 2: migration
+
+`src/migrations/20260923_190954_member_card_photo.ts` plus its `.json` snapshot,
+generated offline by `npm run migrate:create`. Purely additive:
+
+- `CREATE TABLE member_photos` with the standard Payload upload columns, an
+  `owner_id` FK to `users`, and a unique index on `filename`
+- `ALTER TABLE users ADD COLUMN member_photo_id integer` (nullable)
+- `ALTER TABLE payload_locked_documents_rels ADD COLUMN member_photos_id integer`
+- the matching FKs and indexes
+
+No data is rewritten and no existing column changes. **Not applied to production.**
+Per CLAUDE.md, `migrate` is never run against prod ad hoc. It is ready and waiting
+on the operator.
+
+## Gate 3: new tests
+
+All new tests run in `npm test` with no database and no network.
+
+| Required assertion | Where | Result |
+|---|---|---|
+| A disallowed origin gets no CORS header | `src/lib/security/__tests__/proxyCors.test.ts`, `cors.test.ts` | pass. Asserted against the real `proxy()`, for a stranger origin, a lookalike origin (`card.cmba.ca.evil.example`), an http downgrade of an https entry, and an unset `CARD_APP_ORIGINS` |
+| Admin routes never emit CORS headers | `proxyCors.test.ts` | pass. Nine admin and import paths, each across GET, POST, and OPTIONS, from an allowlisted origin. Also asserts they do not even set `Vary: Origin` |
+| `/api/v1/me/card` cannot return another user's card | `src/lib/memberCards/meCardRoute.test.ts` | pass. A user id supplied in the query string, in a body, and in four headers. The fake Payload client records every query, so the assertion is that the victim's id never reached the database, not merely that the response looked right. Also covers the admin case: a super admin gets their own card |
+| One coach cannot fetch another's photo | `src/collections/__tests__/memberPhotos.test.ts` | pass. The read access function returns the scoping `Where` `{ owner: { equals: <caller> } }`, never `true`, for every non-super-admin role. Ownership is also proven server-forced: a create that names someone else as owner is overwritten |
+| EXIF is stripped from a photo carrying GPS | `src/lib/uploads/__tests__/memberPhoto.test.ts` | pass. Builds a real JPEG carrying real GPS EXIF, asserts the fixture has it, then asserts the output has no EXIF block and that none of `TestPhone`, `GPSModel`, `CoachCam`, `GPSLatitude` appears anywhere in the stored bytes |
+
+Also added: `cardView.test.ts` (21), `photo.test.ts` (9), `mePhotoRoute.test.ts`
+(10), `verifyRoute.test.ts` (12), `consentRecord.test.ts` (10).
+
+## Gate 4: manual verification with curl
+
+Production was not touched. A throwaway Postgres 16 cluster was created locally,
+all 40+ Payload migrations were replayed into it including the new one, and a dev
+server was pointed at it with ephemeral Ed25519 signing keys and
+`CARD_APP_ORIGINS=https://card.cmba.ca`. Seeded: one gating certification type, two
+coaches (only one holding the credential), and one official.
+
+| Check | Result |
+|---|---|
+| `GET /api/v1/me/card` with no bearer token | **401** |
+| `POST /api/v1/auth/login` | 200, returns `accessToken`, `exp`, `refreshToken`, `user` |
+| `GET /api/v1/me/card` with the bearer token | 200, the caller's own card |
+| Credential unverified | `status: not_active`, `state: pending`, `token: null` |
+| Credential verified by an admin | `status: active`, `requirementsRemaining: 0`, real Ed25519 token, `tokenExpiresAt` 13 months out |
+| Card request with `?userId=2&id=2&memberId=2` plus `x-user-id: 2` and `x-member-id: 2` | still `CMBA-00001` and the caller's own pass serial |
+| Official signs in and scans the coach's QR | `{"result":"valid","cleared":true,"message":"Cleared"}` |
+| A coach tries to scan | **403** |
+| Scan with no `x-device-id` | **400** |
+| Scan from a device with `revokedAt` set | **403 Device revoked** |
+| Scan from a fresh device id | auto-registers, verdict `valid` |
+| `POST /api/v1/me/photo` with no bearer token | **401** |
+| Photo upload without photo consent | **403** `photo_consent_required` |
+| Photo upload with no file | **400** |
+| Photo upload of a non-image with consent granted | **400**, rejected before anything is stored |
+| Refresh rotation | 200, new access token works on `/me/card`, refresh token rotated |
+| Replaying the old refresh token | **401**, and the rotated token is then dead too, so the whole family was revoked |
+
+CORS, live over HTTP:
+
+| Check | Result |
+|---|---|
+| `GET /api/v1/me/card`, origin `https://card.cmba.ca` | `access-control-allow-origin: https://card.cmba.ca`, `vary: Origin` |
+| `OPTIONS /api/v1/me/photo` preflight | **204**, methods `GET, POST, OPTIONS`, headers `authorization, content-type, x-device-id, idempotency-key`, max-age 600 |
+| `OPTIONS /api/v1/member-cards/verify` preflight | same, `x-device-id` allowed |
+| Origin `https://evil.example` | **zero** `access-control-*` headers |
+| Ten real admin and import routes from the allowlisted origin | **zero** `access-control-*` headers each |
+| OPTIONS preflight on three admin routes | 204, **zero** `access-control-allow-origin` |
+| `Access-Control-Allow-Credentials` | never sent, on any route, any method |
+| `POST /api/users/login` from the card origin | no `access-control-allow-origin`, so the Payload REST API stays same origin only |
+
+### Not verified live, and why
+
+**A successful photo upload was not run end to end.** The local `.env` points S3 at
+the real ca-central-1 Supabase storage, so a successful upload would have written a
+test object into the production private bucket. Every gate that returns before a
+storage write was verified live (401, 403 on consent, 400 on no file, 400 on a
+non-image). The storage path itself is covered by the unit tests: the EXIF strip on
+real GPS-bearing bytes, the consent gate, server-forced ownership, deletion of the
+replaced photo, and the presigned URL shape. Worth one pass against staging once
+the migration is applied there.
+
+## What changed, by concern
+
+**CORS.** New `src/lib/security/cors.ts`, wired into `src/proxy.ts` as its third
+job. Origins from `CARD_APP_ORIGINS`; a literal `*` in that list is dropped, and
+there is no code path that produces a wildcard. Seven exact paths are eligible,
+matched by exact string, not prefix, so adding a route under `/api/v1/admin` can
+never accidentally inherit CORS. Preflight is answered in the proxy because the
+route handlers export no `OPTIONS`. Credentialed CORS is not enabled at all.
+
+Payload's own `cors` config in `payload.config.ts` was deliberately left alone.
+Adding `CARD_APP_ORIGINS` there would have opened the entire Payload REST API,
+every collection endpoint, to the standalone. The standalone uses
+`/api/v1/auth/login` instead, which gives it a refresh token as well.
+
+**The card.** New `src/lib/memberCards/cardView.ts` assembles the whole card from
+`loadRequirementMatrix`, `evaluateMember`, `isRoleScannable`, `tokenExpirySeconds`,
+and `mintPassToken`. Nothing is reimplemented. `GET /api/v1/me/card` is a thin
+route over it, and `/account/card` was refactored to render the same object, so
+the web page and the standalone cannot drift.
+
+`buildMemberCardView` takes the already-authenticated user and has no selector
+parameter at all. That is the design that makes the isolation test possible to
+state as a property rather than a series of patched holes.
+
+The requirement breakdown reports five states, not four: `valid`, `expiring`,
+`expired`, `missing`, and `pending`. `pending` is this app's real fourth
+certification status, uploaded and awaiting an admin's verification. Collapsing it
+into `missing` or `expired` would tell a coach to redo work that is sitting in a
+review queue. Each row also carries `satisfied`, so a front end can render the tick
+without knowing the taxonomy.
+
+**The photo.** New private `member-photos` collection following the
+`CertificateFiles` and `ScoresheetFiles` posture: private ca-central-1 bucket,
+Payload access control kept on, owner and super admin only, `disableLocalStorage`.
+`normalizeMemberPhotoBuffer` in `src/lib/uploads/exif.ts` re-encodes through sharp
+to JPEG bounded at 800px, which strips EXIF and GPS and also means the stored bytes
+are produced server side rather than trusted from the upload. It runs both in the
+collection's `beforeOperation` hook and on the raw buffer in the route, so the
+admin panel, the REST endpoint, and the v1 route all store a clean image.
+
+`POST /api/v1/me/photo` gates on `consents.photoOptIn` and can grant it in the same
+request with `photoConsent=true`. Consent is written before the file is created, so
+an interrupted request can never leave a stored headshot with no consent behind it.
+The photo it replaces is deleted.
+
+`logConsentRecord` was extended to fire on any granular opt-in change, not only on
+`acceptedAt` or a policy version bump. Before this, toggling `photoOptIn` changed
+the user row and left no trace in `ConsentRecords`, which for a photo consent is
+the record the league would need. `acceptedAt` is deliberately not rewritten, so a
+photo consent never looks like a fresh acceptance of the terms.
+
+**The scanner.** `verifyRoute.ts` now prefers the private `memberPhoto` as a signed
+URL and falls back to the public `profilePhoto`, so the face on the coach's card
+and the face the official sees are the same field.
+
+**Dependencies.** `@aws-sdk/client-s3` and `@aws-sdk/s3-request-presigner` at
+3.1071.0 were promoted from transitive dependencies of `@payloadcms/storage-s3` to
+direct ones. Both were already installed at those exact versions, so the lockfile
+gained two lines and nothing else moved.
+
+## Who may scan, confirmed
+
+`canScan` in `src/access/index.ts` is `official`, `league_official`, `club_admin`,
+`super_admin`. Asserted in `verifyRoute.test.ts`, including that `coach`,
+`participant`, `parent`, and `scheduler` are refused.
+
+Note for whoever designs the scanner sign in: `official` is in
+`SELF_SERVICE_ROLES`, so a member can grant it to themselves from their account
+page. The existing code comment records this as a deliberate trade, because
+scanning reveals only a clearance verdict plus a photo, mutates nothing, and every
+scan is attributed and audited. It does mean "can reach the scanner" is not a
+trusted-staff signal, and it is worth a second look before the scanner ships to a
+public domain.
+
+## Operator actions still outstanding
+
+1. **Apply the migration**, before deploying this branch. Not done here.
+2. **Set `CARD_APP_ORIGINS`** on this app to the standalone's origin. Without it
+   every cross-origin call is blocked, which is the correct default.
+3. **Set `MEMBERCARD_SIGNING_*`.** Until then `/api/v1/me/card` returns
+   `signingConfigured: false` and `token: null`, by design, and the standalone
+   should render the card and say the QR is being set up.
+4. **One photo upload against staging** once the migration is applied there, to
+   close the one gap left by not writing test objects into the production bucket.
