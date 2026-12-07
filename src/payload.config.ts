@@ -272,7 +272,10 @@ export default buildConfig({
       defaultFromName: 'CMBA Connect',
       // AWS SES (ca-central-1) over SMTP when configured. Without SES creds we use
       // nodemailer's jsonTransport (no network) so dev/build never hangs or sends.
-      transportOptions: process.env.SES_SMTP_HOST
+      // The cast is needed since nodemailer 10 (email-nodemailer 3.94): the adapter now
+      // types transportOptions as SMTP-only, but it still hands them straight to
+      // nodemailer.createTransport, which supports jsonTransport unchanged.
+      transportOptions: (process.env.SES_SMTP_HOST
         ? {
             host: process.env.SES_SMTP_HOST,
             port: Number(process.env.SES_SMTP_PORT) || 587,
@@ -283,7 +286,9 @@ export default buildConfig({
               pass: process.env.SES_SMTP_PASS,
             },
           }
-        : { jsonTransport: true },
+        : { jsonTransport: true }) as NonNullable<
+        Parameters<typeof nodemailerAdapter>[0]
+      >['transportOptions'],
     }),
   ),
   sharp,

@@ -189,6 +189,65 @@ Remediation owner and date: engineering, during the Aug 11 to Aug 31 soak window
 standalone Payload 3.85.1 to 3.87.1 upgrade with a full test and build verification of
 its own. Re-run `node scripts/audit-ci.mjs` afterwards and delete both entries.
 
+### Triage 2026-12-07 (framework upgrade, 46 un-allowlisted to 0)
+
+The `audit-ci` gate had drifted to 46 un-allowlisted high or critical advisories,
+including critical ones in `payload` (SQL injection in Postgres, field access control
+bypass on auth collections, unauthorized document updates), `next` (several
+unauthenticated remote code execution paths, including Image Optimization with AVIF
+or SVG) and `@sentry/nextjs` (middleware bypass through the tunnel route).
+
+| Package | Was | Now | How |
+|---|---|---|---|
+| payload and every `@payloadcms/*` | 3.85.1 | 3.94.2 | direct, exact pins kept |
+| next | 16.2.12 | 16.5.1 | direct; `@payloadcms/next` 3.94.2 requires `>=16.4.5` |
+| react, react-dom | 19.2.7 | 19.2.9 | direct; Payload 3.94.2 requires `~19.2.9` on the 19.2 line |
+| @sentry/nextjs | 10.69.0 | 10.78.0 | direct, same major |
+| sharp | 0.35.3 | 0.35.6 | direct and override |
+| nodemailer | 8.0.11 | 10.6.4 | through `@payloadcms/email-nodemailer` 3.94.2 |
+| undici | 7.29.x | 7.30.5 | override under `payload` raised to `^7.29.1` |
+| js-yaml, fast-uri | 4.3.1, 3.1.5 | 4.3.3, 3.1.9 | overrides raised to the fixed minimum |
+| dompurify | 3.4.17 | 3.5.1 | new override; `monaco-editor` pins 3.4.17 exactly |
+| ws, source-map-js | 8.21.0, 1.2.1 | 8.23.1, 1.3.0 | lockfile update inside existing ranges |
+| happy-dom (dev, test env) | 20.11.1 | 21.0.4 | direct devDependency |
+
+`eslint-config-next` was deliberately left at 16.2.x: it carries no advisory, and 16.5
+adds a lint rule that flags three intentional full-page navigations.
+
+All six earlier allowlist entries (nodemailer, undici, image-size) are fixed by this
+upgrade and were removed. Two new entries were added:
+
+| Advisory | Module | Disposition |
+| --- | --- | --- |
+| GHSA-834v-8h66-3h79 | happy-dom | **ACCEPTED**, not loaded at runtime. |
+| GHSA-c8p4-j97h-3vg8 | happy-dom | **ACCEPTED**, not loaded at runtime. |
+
+Why happy-dom is accepted. The affected copy is 20.14.6, the newest 20.x, required by
+`@lexical/headless` 0.50.0 (`happy-dom: ^20.9.0`) under `@payloadcms/richtext-lexical`.
+The fix is happy-dom 21, outside that range. happy-dom is only required by the
+`@lexical/headless/dom` subpath, and Payload imports only the `@lexical/headless` root,
+so it is installed but never loaded by the app. Delete both entries when
+`@lexical/headless` accepts happy-dom 21.
+
+Things to know before deploying this upgrade:
+
+- **Migration required.** `20261207_202807_payload_3_94_upgrade` adds five nullable
+  columns that Payload 3.94 reads: `users.reset_password_requested_at` and `_objectkey` on
+  `media`, `certificate_files`, `scoresheet_files` and `incident_files`. It is additive, so
+  the old code keeps working against the new schema. Apply it through the normal deploy
+  `migrate` step before the new code serves traffic, never ad hoc against prod. It was
+  generated offline against a dummy database URL.
+- **nodemailer moved two majors on the SES path.** Verified locally that SMTP transport
+  options (`requireTLS`, auth) are accepted and that `jsonTransport` still sends and still
+  returns `false` from `verify()`, exactly as nodemailer 8 did. A real SES send has not
+  been tested; send one test email on a preview deployment.
+- **Type change.** The email adapter now types `transportOptions` as SMTP only, so the
+  `jsonTransport` fallback in `src/payload.config.ts` carries a typed cast. Runtime
+  behavior is unchanged.
+
+Verified on 2026-12-07 with Node 20, as in CI: lint, `tsc --noEmit`, 660 of 660 tests,
+`next build` (against a dummy database URL), and a sharp resize plus metadata read.
+
 ## S1 — Identity and authentication (in progress, incremental)
 
 | Control | Requirement | Implementation | Tested by |
