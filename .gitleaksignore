@@ -1,0 +1,6 @@
+# Reviewed 2026-12-07: truncated example tokens in the card API docs (JWT header
+# fragments ending in "..." and a placeholder), not secrets. Exact findings only,
+# so a real secret added to the same file later is still caught.
+3603dfa28442ac8e2342d710474ec6e1ee96601b:docs/member-cards/CARD_APP_API.md:generic-api-key:78
+3603dfa28442ac8e2342d710474ec6e1ee96601b:docs/member-cards/CARD_APP_API.md:generic-api-key:80
+3603dfa28442ac8e2342d710474ec6e1ee96601b:docs/member-cards/CARD_APP_API.md:generic-api-key:140
