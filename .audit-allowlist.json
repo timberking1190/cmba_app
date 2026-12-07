@@ -1,41 +1,21 @@
 {
-  "_comment": "Triaged, accepted-pending-upgrade advisories. All are framework-transitive via Payload + Next. As of 2026-08-01 the tree runs Next 16.2.12 with overrides for postcss, sharp, immutable, js-yaml and fast-uri, so the previously un-allowlisted advisories are FIXED rather than accepted; the entries below are the residual ones with no compatible patch. Remediation: re-run scripts/audit-ci.mjs after each Next or Payload upgrade and delete any entry that no longer appears. Tracked in docs/SECURITY.md. Any high/critical advisory NOT listed here fails CI.",
+  "_comment": "Triaged, accepted-pending-upgrade advisories. As of 2026-12-07 the tree runs Payload 3.94.2 and Next 16.5.1, which fixed every earlier entry (nodemailer, undici, image-size), so those were removed. The entries below are the residual ones with no compatible patch. Remediation: re-run scripts/audit-ci.mjs after each Next, Payload or Lexical upgrade and delete any entry that no longer appears. Tracked in docs/SECURITY.md. Any high/critical advisory NOT listed here fails CI.",
   "_baselined": "2026-06-29",
   "allow": {
-    "GHSA-p6gq-j5cr-w38f": {
+    "GHSA-834v-8h66-3h79": {
       "severity": "high",
-      "module": "nodemailer",
-      "title": "Nodemailer: Message-level raw option bypasses disableFileAccess/disableUrlAccess"
+      "module": "happy-dom",
+      "title": "Happy DOM: Incomplete fix for CVE-2026-33943: unsanitized import alias leads to host code execution",
+      "added": "2026-12-07",
+      "note": "Transitive via @payloadcms/richtext-lexical 3.94.2 -> @lexical/headless 0.50.0, which declares happy-dom ^20.9.0. The fix is happy-dom 21 (outside that range); the newest 20.x (20.14.6) is still affected. Not loaded at runtime: happy-dom is only required by the @lexical/headless/dom subpath, and Payload imports only the @lexical/headless root. The app's own happy-dom (devDependency, test environment) is 21.0.4 and patched. Remediation: delete when @lexical/headless allows happy-dom 21."
     },
-    "GHSA-vmh5-mc38-953g": {
+    "GHSA-c8p4-j97h-3vg8": {
       "severity": "high",
-      "module": "undici",
-      "title": "undici vulnerable to TLS certificate validation bypass via dropped requestTls in"
-    },
-    "GHSA-vxpw-j846-p89q": {
-      "severity": "high",
-      "module": "undici",
-      "title": "undici WebSocket client vulnerable to denial of service via fragment count bypas"
-    },
-    "GHSA-hm92-r4w5-c3mj": {
-      "severity": "high",
-      "module": "undici",
-      "title": "undici vulnerable to cross-origin request routing via SOCKS5 proxy pool reuse"
-    },
-    "GHSA-w3rx-r6r6-pgpr": {
-      "severity": "high",
-      "module": "image-size",
-      "title": "image-size: ICNS parser allows denial of service through an infinite loop",
-      "added": "2026-08-10",
-      "note": "Framework-transitive via payload 3.85.1. No patched release exists: latest published image-size is 2.0.2 and the advisory covers <=2.0.2. Fix requires payload 3.87.1, which regenerates the lockfile and floats 338 packages including a nodemailer 8->9 major on the SES path. Deferred as a controlled upgrade during the soak window. DoS only, no data exposure."
-    },
-    "GHSA-5p2g-fcmc-qvqq": {
-      "severity": "high",
-      "module": "image-size",
-      "title": "image-size: JXL and HEIF parsers allow denial of service through infinite loops",
-      "added": "2026-08-10",
-      "note": "Same root cause, same remediation path as GHSA-w3rx-r6r6-pgpr."
+      "module": "happy-dom",
+      "title": "Happy DOM: SSRF via iframe and link stylesheet when parsing untrusted HTML",
+      "added": "2026-12-07",
+      "note": "Same path and remediation as GHSA-834v-8h66-3h79."
     }
   },
-  "_reviewed": "2026-08-10"
+  "_reviewed": "2026-12-07"
 }

@@ -5,14 +5,14 @@ discovery of the Member Cards initiative (2026-07-02).
 
 ## What this app actually is
 
-**Payload CMS 3.85 on Next.js 15.3 (App Router), TypeScript strict, Postgres.** It is *not* a
+**Payload CMS 3.94 on Next.js 16.5 (App Router), TypeScript strict, Postgres.** It is *not* a
 raw-Supabase / SQL-migrations / Deno-edge-functions app. Identity, data model, access control,
 migrations, and admin UI are all Payload.
 
 | Concern | Reality in this repo |
 |---|---|
-| Framework | Next.js 15.3.9 (App Router, React 19), `type: module` |
-| CMS / ORM / admin | Payload 3.85.1 (`payload`, `@payloadcms/*`) |
+| Framework | Next.js 16.5.1 (App Router, React 19.2), `type: module` |
+| CMS / ORM / admin | Payload 3.94.2 (`payload`, `@payloadcms/*`, exact pins that must move together) |
 | Database | Postgres via `@payloadcms/db-postgres` → **Supabase project `pdwautioosstdgbbblxl` ("cmba-connect") in `ca-central-1`** (Montréal). `DATABASE_URL` in `.env`. |
 | Auth | **Payload auth** — the `users` collection (`src/collections/Users.ts`) is the auth collection. `req.user` is the identity. There is **no** Supabase `auth.users` / `public.profiles` / `auth.uid()`. MFA (TOTP + passkeys) lives in `MfaTotp`/`WebauthnCredentials`/`RecoveryCodes`. |
 | File storage | Supabase Storage (S3-compatible) via `@payloadcms/storage-s3`, `S3_REGION=ca-central-1`. Private buckets for certificate/incident files. |
